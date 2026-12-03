@@ -1,0 +1,769 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Python Playwright vs Playwright MCP 架構與應用簡報</title>
+  <style>
+    :root {
+      --bg-dark: #0f172a;
+      --bg-card: #1e293b;
+      --bg-card-alt: #263349;
+      --text-primary: #f8fafc;
+      --text-secondary: #94a3b8;
+      --accent-py: #38bdf8;      /* Python / 亮藍色 */
+      --accent-py-soft: rgba(56, 189, 248, 0.16);
+      --accent-mcp: #fb923c;     /* MCP / 亮橘色 */
+      --accent-mcp-soft: rgba(251, 146, 60, 0.16);
+      --accent-green: #34d399;   /* 結合 / 翠綠色 */
+      --accent-amber: #fbbf24;
+      --border-subtle: rgba(148, 163, 184, 0.18);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", system-ui, -apple-system, sans-serif;
+      background-color: var(--bg-dark);
+      color: var(--text-primary);
+      overflow: hidden;
+      height: 100vh;
+      width: 100vw;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* 頂部進度條 */
+    .progress-bar-wrap {
+      width: 100%;
+      height: 4px;
+      background: rgba(255, 255, 255, 0.08);
+      position: fixed;
+      top: 0;
+      left: 0;
+      z-index: 100;
+    }
+
+    .progress-bar {
+      height: 100%;
+      background: linear-gradient(90deg, var(--accent-py), var(--accent-mcp));
+      width: 0%;
+      transition: width 0.35s ease;
+    }
+
+    /* 簡報主舞台 */
+    .deck {
+      flex: 1;
+      position: relative;
+      width: 100%;
+      height: 100%;
+    }
+
+    .slide {
+      position: absolute;
+      inset: 0;
+      padding: 44px 64px 76px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateX(30px);
+      transition: opacity 0.35s ease, transform 0.35s ease;
+      overflow-y: auto;
+    }
+
+    .slide.active {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateX(0);
+    }
+
+    .slide-header {
+      margin-bottom: 24px;
+    }
+
+    .slide-tag {
+      display: inline-block;
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      padding: 5px 14px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.15);
+      color: var(--accent-py);
+      margin-bottom: 10px;
+    }
+
+    .slide-tag.mcp {
+      background: var(--accent-mcp-soft);
+      color: var(--accent-mcp);
+    }
+
+    .slide-tag.mix {
+      background: rgba(52, 211, 153, 0.15);
+      color: var(--accent-green);
+    }
+
+    h1 {
+      font-size: 50px;
+      line-height: 1.25;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+
+    h2 {
+      font-size: 36px;
+      line-height: 1.3;
+      font-weight: 700;
+    }
+
+    h3 {
+      font-size: 24px;
+      font-weight: 700;
+      margin-bottom: 10px;
+    }
+
+    p.subtitle {
+      font-size: 24px;
+      color: var(--text-secondary);
+      margin-top: 14px;
+      line-height: 1.6;
+      max-width: 880px;
+    }
+
+    /* 版面格線 */
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 24px;
+      align-items: stretch;
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 20px;
+    }
+
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: 16px;
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .card.py-border {
+      border-top: 4px solid var(--accent-py);
+    }
+
+    .card.mcp-border {
+      border-top: 4px solid var(--accent-mcp);
+    }
+
+    .card.green-border {
+      border-top: 4px solid var(--accent-green);
+    }
+
+    ul.clean-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    ul.clean-list li {
+      position: relative;
+      padding-left: 24px;
+      line-height: 1.55;
+      color: #e2e8f0;
+      font-size: 20px;
+    }
+
+    ul.clean-list li::before {
+      content: "▸";
+      position: absolute;
+      left: 0;
+      color: var(--accent-py);
+      font-weight: bold;
+    }
+
+    ul.clean-list.mcp li::before {
+      color: var(--accent-mcp);
+    }
+
+    ul.clean-list.green li::before {
+      color: var(--accent-green);
+    }
+
+    /* 程式碼區塊 */
+    pre.code-block {
+      background: #0b1120;
+      border: 1px solid var(--border-subtle);
+      border-radius: 12px;
+      padding: 16px 18px;
+      font-family: "Cascadia Code", "Fira Code", Consolas, monospace;
+      font-size: 18px;
+      line-height: 1.55;
+      color: #e2e8f0;
+      overflow-x: auto;
+    }
+
+    .kw { color: #c084fc; }
+    .fn { color: #38bdf8; }
+    .str { color: #34d399; }
+    .cm { color: #64748b; font-style: italic; }
+
+    /* 圖表容器與圖說 */
+    .figure-box {
+      background: #0b1120;
+      border: 1px solid var(--border-subtle);
+      border-radius: 16px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+    }
+
+    .figure-box svg {
+      width: 100%;
+      max-width: 960px;
+      height: auto;
+    }
+
+    .caption {
+      font-size: 18px;
+      color: var(--text-secondary);
+      text-align: center;
+      line-height: 1.5;
+      border-top: 1px dashed rgba(148, 163, 184, 0.2);
+      padding-top: 10px;
+      width: 100%;
+    }
+
+    .caption strong {
+      color: #e2e8f0;
+    }
+
+    /* 表格 */
+    table.compare-table {
+      width: 100%;
+      border-collapse: collapse;
+      background: var(--bg-card);
+      border-radius: 16px;
+      overflow: hidden;
+      border: 1px solid var(--border-subtle);
+      font-size: 20px;
+    }
+
+    table.compare-table th,
+    table.compare-table td {
+      padding: 15px 20px;
+      text-align: left;
+      border-bottom: 1px solid var(--border-subtle);
+      line-height: 1.5;
+    }
+
+    table.compare-table th {
+      background: #162032;
+      font-weight: 700;
+      font-size: 20px;
+    }
+
+    table.compare-table tr:last-child td {
+      border-bottom: none;
+    }
+
+    table.compare-table td:first-child {
+      font-weight: 700;
+      color: #cbd5e1;
+      width: 18%;
+    }
+
+    .badge-py {
+      color: var(--accent-py);
+      font-weight: 700;
+    }
+
+    .badge-mcp {
+      color: var(--accent-mcp);
+      font-weight: 700;
+    }
+
+    /* 封面頁特別樣式 */
+    .cover-center {
+      max-width: 980px;
+      margin: 0 auto;
+    }
+
+    .cover-pills {
+      display: flex;
+      gap: 14px;
+      margin-top: 32px;
+      flex-wrap: wrap;
+    }
+
+    .pill {
+      padding: 10px 18px;
+      border-radius: 12px;
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      font-size: 19px;
+      color: #e2e8f0;
+    }
+
+    /* 底部導覽列 */
+    .nav-bar {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      height: 62px;
+      background: rgba(15, 23, 42, 0.92);
+      backdrop-filter: blur(8px);
+      border-top: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 32px;
+      z-index: 100;
+    }
+
+    .nav-hint {
+      font-size: 17px;
+      color: var(--text-secondary);
+    }
+
+    .nav-controls {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .nav-btn {
+      background: var(--bg-card);
+      color: var(--text-primary);
+      border: 1px solid var(--border-subtle);
+      padding: 7px 16px;
+      border-radius: 8px;
+      font-size: 18px;
+      cursor: pointer;
+      transition: background 0.2s, border-color 0.2s;
+    }
+
+    .nav-btn:hover:not(:disabled) {
+      background: var(--bg-card-alt);
+      border-color: var(--accent-py);
+    }
+
+    .nav-btn:disabled {
+      opacity: 0.35;
+      cursor: not-allowed;
+    }
+
+    .page-indicator {
+      font-size: 18px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      min-width: 68px;
+      text-align: center;
+    }
+
+    @media (max-width: 960px) {
+      .slide { padding: 28px 24px 72px; }
+      .grid-2, .grid-3 { grid-template-columns: 1fr; }
+      h1 { font-size: 36px; }
+      h2 { font-size: 28px; }
+    }
+  </style>
+</head>
+<body>
+
+  <div class="progress-bar-wrap">
+    <div class="progress-bar" id="progressBar"></div>
+  </div>
+
+  <main class="deck" id="deck">
+
+    <!-- Slide 1: 封面頁 -->
+    <section class="slide active">
+      <div class="cover-center">
+        <span class="slide-tag mix">Browser Automation Architecture</span>
+        <h1>
+          <span style="color: var(--accent-py);">Python Playwright</span> vs
+          <span style="color: var(--accent-mcp);">Playwright MCP</span>
+        </h1>
+        <p class="subtitle">
+          底層都是控制真實瀏覽器的強大引擎，但「誰來發號施令」決定了它們截然不同的定位、成本與最佳戰場。
+        </p>
+
+        <div class="cover-pills">
+          <div class="pill">🐍 <strong style="color:var(--accent-py)">Python Playwright</strong>：給開發者寫程式的確定性自動化 SDK</div>
+          <div class="pill">🤖 <strong style="color:var(--accent-mcp)">Playwright MCP</strong>：給 AI Agent 呼叫的標準化工具介面</div>
+          <div class="pill">⚡ <strong style="color:var(--accent-green)">實務策略</strong>：MCP 探索除錯 ＋ Python 腳本長期穩定執行</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Slide 2: 核心定位與架構圖說 -->
+    <section class="slide">
+      <div class="slide-header">
+        <span class="slide-tag">01 / 核心定位差異</span>
+        <h2>本質差異：程式碼控制 vs. AI 動態決策</h2>
+      </div>
+
+      <div class="figure-box">
+        <svg viewBox="0 0 980 360" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <marker id="arrow-py" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8" />
+            </marker>
+            <marker id="arrow-mcp" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#fb923c" />
+            </marker>
+            <marker id="arrow-ret" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#94a3b8" />
+            </marker>
+          </defs>
+
+          <!-- 上半部：Python Playwright -->
+          <rect x="16" y="16" width="948" height="142" rx="14" fill="#131e33" stroke="#38bdf8" stroke-opacity="0.5" stroke-width="1.8"/>
+          <text x="36" y="48" fill="#38bdf8" font-size="18" font-weight="bold">A. Python Playwright（程式庫 / SDK 模式）</text>
+
+          <rect x="38" y="70" width="215" height="68" rx="10" fill="#1e293b" stroke="#38bdf8" stroke-width="1.5"/>
+          <text x="145" y="99" fill="#f8fafc" font-size="17" font-weight="bold" text-anchor="middle">開發者撰寫 Python 腳本</text>
+          <text x="145" y="123" fill="#94a3b8" font-size="15" text-anchor="middle">固定邏輯與 Selector</text>
+
+          <line x1="253" y1="104" x2="358" y2="104" stroke="#38bdf8" stroke-width="2.4" marker-end="url(#arrow-py)"/>
+          <text x="305" y="94" fill="#38bdf8" font-size="14" text-anchor="middle">直接呼叫 API</text>
+
+          <rect x="366" y="70" width="230" height="68" rx="10" fill="#1e293b" stroke="#38bdf8" stroke-width="1.5"/>
+          <text x="481" y="99" fill="#f8fafc" font-size="17" font-weight="bold" text-anchor="middle">Playwright Python 引擎</text>
+          <text x="481" y="123" fill="#94a3b8" font-size="15" text-anchor="middle">CDP / WebSocket 協定</text>
+
+          <line x1="596" y1="104" x2="700" y2="104" stroke="#38bdf8" stroke-width="2.4" marker-end="url(#arrow-py)"/>
+          <text x="648" y="94" fill="#38bdf8" font-size="14" text-anchor="middle">執行指令</text>
+
+          <rect x="708" y="70" width="234" height="68" rx="10" fill="#1e293b" stroke="#34d399" stroke-width="1.5"/>
+          <text x="825" y="99" fill="#f8fafc" font-size="17" font-weight="bold" text-anchor="middle">真實瀏覽器 (Chromium)</text>
+          <text x="825" y="123" fill="#34d399" font-size="15" text-anchor="middle">確定性高、毫秒級回應</text>
+
+          <!-- 下半部：Playwright MCP -->
+          <rect x="16" y="182" width="948" height="162" rx="14" fill="#241712" stroke="#fb923c" stroke-opacity="0.55" stroke-width="1.8"/>
+          <text x="36" y="214" fill="#fb923c" font-size="18" font-weight="bold">B. Playwright MCP（AI Agent 工具伺服器模式）</text>
+
+          <rect x="38" y="236" width="166" height="68" rx="10" fill="#1e293b" stroke="#fb923c" stroke-width="1.5"/>
+          <text x="121" y="265" fill="#f8fafc" font-size="17" font-weight="bold" text-anchor="middle">使用者自然語言</text>
+          <text x="121" y="289" fill="#94a3b8" font-size="15" text-anchor="middle">「幫我查今日新聞」</text>
+
+          <line x1="204" y1="270" x2="256" y2="270" stroke="#fb923c" stroke-width="2.4" marker-end="url(#arrow-mcp)"/>
+
+          <rect x="264" y="236" width="180" height="68" rx="10" fill="#1e293b" stroke="#fb923c" stroke-width="1.5"/>
+          <text x="354" y="265" fill="#f8fafc" font-size="17" font-weight="bold" text-anchor="middle">AI 模型 (LLM)</text>
+          <text x="354" y="289" fill="#94a3b8" font-size="15" text-anchor="middle">推論下一步該點哪裡</text>
+
+          <line x1="444" y1="257" x2="522" y2="257" stroke="#fb923c" stroke-width="2.4" marker-end="url(#arrow-mcp)"/>
+          <text x="483" y="247" fill="#fb923c" font-size="14" text-anchor="middle">MCP Tool</text>
+
+          <line x1="522" y1="286" x2="444" y2="286" stroke="#94a3b8" stroke-width="2" stroke-dasharray="4 3" marker-end="url(#arrow-ret)"/>
+          <text x="483" y="305" fill="#94a3b8" font-size="14" text-anchor="middle">頁面快照</text>
+
+          <rect x="530" y="236" width="205" height="68" rx="10" fill="#1e293b" stroke="#fb923c" stroke-width="1.5"/>
+          <text x="632" y="265" fill="#f8fafc" font-size="17" font-weight="bold" text-anchor="middle">Playwright MCP Server</text>
+          <text x="632" y="289" fill="#94a3b8" font-size="14" text-anchor="middle">多為 Node.js (@playwright/mcp)</text>
+
+          <line x1="735" y1="270" x2="780" y2="270" stroke="#fb923c" stroke-width="2.4" marker-end="url(#arrow-mcp)"/>
+
+          <rect x="788" y="236" width="156" height="68" rx="10" fill="#1e293b" stroke="#34d399" stroke-width="1.5"/>
+          <text x="866" y="265" fill="#f8fafc" font-size="17" font-weight="bold" text-anchor="middle">真實瀏覽器</text>
+          <text x="866" y="289" fill="#fbbf24" font-size="14" text-anchor="middle">動態探索、消耗 Token</text>
+        </svg>
+        <div class="caption">
+          <strong>圖說 1：控制權流向比較。</strong>Python Playwright 由預先寫好的程式碼單向驅動；Playwright MCP 則是 AI 與瀏覽器之間的雙向迴圈，AI 必須讀取頁面狀態後再決定下一步動作。
+        </div>
+      </div>
+    </section>
+
+    <!-- Slide 3: Python Playwright 深度解析 -->
+    <section class="slide">
+      <div class="slide-header">
+        <span class="slide-tag">02 / PYTHON PLAYWRIGHT</span>
+        <h2>開發者的自動化武器：確定性、極速、零 Token</h2>
+      </div>
+
+      <div class="grid-2">
+        <div class="card py-border">
+          <h3>核心特性與優勢</h3>
+          <ul class="clean-list">
+            <li><strong>安裝方式</strong>：透過 <code>pip install playwright</code> 安裝於 Python 環境。</li>
+            <li><strong>完全可預測</strong>：每一個點擊、等待、擷取都由程式碼明確定義，結果 100% 一致。</li>
+            <li><strong>執行效率極高</strong>：不經過 LLM 推論，無網路等待 AI 回應的延遲，也不產生 Token 費用。</li>
+            <li><strong>最佳適用場景</strong>：
+              <br>• CI/CD 端對端測試（E2E Testing）
+              <br>• 每日定時網路爬蟲與資料彙整
+              <br>• 規則明確、高頻重複的 RPA 報表作業
+            </li>
+          </ul>
+        </div>
+
+        <div class="card py-border">
+          <h3>程式碼範例（Python 同步寫法）</h3>
+          <pre class="code-block"><span class="kw">from</span> playwright.sync_api <span class="kw">import</span> sync_playwright
+
+<span class="kw">with</span> <span class="fn">sync_playwright</span>() <span class="kw">as</span> p:
+    browser = p.chromium.<span class="fn">launch</span>(headless=<span class="kw">True</span>)
+    page = browser.<span class="fn">new_page</span>()
+
+    <span class="cm"># 1. 明確指定目標網址與元素定位</span>
+    page.<span class="fn">goto</span>(<span class="str">"https://example.com/login"</span>)
+    page.<span class="fn">locator</span>(<span class="str">"#username"</span>).<span class="fn">fill</span>(<span class="str">"admin"</span>)
+    page.<span class="fn">locator</span>(<span class="str">"button[type='submit']"</span>).<span class="fn">click</span>()
+
+    <span class="cm"># 2. 擷取固定欄位資料</span>
+    title = page.<span class="fn">locator</span>(<span class="str">"h1"</span>).<span class="fn">inner_text</span>()
+    <span class="fn">print</span>(title)
+    browser.<span class="fn">close</span>()</pre>
+          <p style="font-size: 18px; color: var(--text-secondary); line-height: 1.5;">
+            ⚠️ <strong>限制</strong>：當目標網頁改版、DOM 結構或 Selector 變動時，腳本會失敗，需要開發者人工介入修改程式碼。
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Slide 4: Playwright MCP 深度解析 -->
+    <section class="slide">
+      <div class="slide-header">
+        <span class="slide-tag mcp">03 / PLAYWRIGHT MCP</span>
+        <h2>AI Agent 的眼睛與雙手：自然語言即時互動</h2>
+      </div>
+
+      <div class="grid-2">
+        <div class="card mcp-border">
+          <h3>什麼是 Playwright MCP？</h3>
+          <ul class="clean-list mcp">
+            <li><strong>標準化介面</strong>：基於 Model Context Protocol (MCP) 的工具伺服器（常見為 Node.js 套件 <code>@playwright/mcp</code>）。</li>
+            <li><strong>AI 看得懂網頁</strong>：將瀏覽器目前的 <strong>Accessibility Tree（無障礙樹）</strong> 或 DOM 結構轉成純文字快照餵給 AI，而非僅靠笨重的截圖。</li>
+            <li><strong>免寫死 Selector</strong>：你只需用口語下達目標（例如「幫我登入並把本月報表下載下來」），AI 會自己找按鈕並點擊。</li>
+            <li><strong>最佳適用場景</strong>：探索未知網站、前端介面除錯、臨時性一次性任務、輔助生成自動化腳本。</li>
+          </ul>
+        </div>
+
+        <div class="figure-box">
+          <svg viewBox="0 0 480 295" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <marker id="arr-loop" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#fb923c" />
+              </marker>
+            </defs>
+            <!-- 圓環式 Agent Loop -->
+            <rect x="145" y="14" width="190" height="56" rx="10" fill="#1e293b" stroke="#fb923c" stroke-width="1.8"/>
+            <text x="240" y="38" fill="#f8fafc" font-size="16" font-weight="bold" text-anchor="middle">1. 觀察頁面 (Observe)</text>
+            <text x="240" y="59" fill="#94a3b8" font-size="14" text-anchor="middle">讀取 Accessibility Tree</text>
+
+            <path d="M 335 42 Q 405 42 405 110" fill="none" stroke="#fb923c" stroke-width="2.2" marker-end="url(#arr-loop)"/>
+
+            <rect x="280" y="118" width="186" height="56" rx="10" fill="#1e293b" stroke="#fb923c" stroke-width="1.8"/>
+            <text x="373" y="142" fill="#f8fafc" font-size="16" font-weight="bold" text-anchor="middle">2. 思考決策 (Reason)</text>
+            <text x="373" y="163" fill="#94a3b8" font-size="14" text-anchor="middle">LLM 判斷目標元素 ref</text>
+
+            <path d="M 373 174 Q 373 246 335 246" fill="none" stroke="#fb923c" stroke-width="2.2" marker-end="url(#arr-loop)"/>
+
+            <rect x="145" y="218" width="190" height="56" rx="10" fill="#1e293b" stroke="#34d399" stroke-width="1.8"/>
+            <text x="240" y="242" fill="#f8fafc" font-size="16" font-weight="bold" text-anchor="middle">3. 呼叫工具 (Act)</text>
+            <text x="240" y="263" fill="#34d399" font-size="14" text-anchor="middle">browser_click / type</text>
+
+            <path d="M 145 246 Q 75 246 75 174" fill="none" stroke="#fb923c" stroke-width="2.2" marker-end="url(#arr-loop)"/>
+
+            <rect x="14" y="118" width="186" height="56" rx="10" fill="#1e293b" stroke="#fbbf24" stroke-width="1.8"/>
+            <text x="107" y="142" fill="#f8fafc" font-size="16" font-weight="bold" text-anchor="middle">4. 狀態更新 (Verify)</text>
+            <text x="107" y="163" fill="#fbbf24" font-size="14" text-anchor="middle">確認是否達成使用者目標</text>
+
+            <path d="M 107 118 Q 107 42 145 42" fill="none" stroke="#fb923c" stroke-width="2.2" marker-end="url(#arr-loop)"/>
+          </svg>
+          <div class="caption">
+            <strong>圖說 2：Playwright MCP 的 Agent 決策迴圈。</strong>每一個操作步驟都需要經過「快照回傳 → LLM 推論 → 呼叫工具」，因此具備高度彈性，但也伴隨較高的延遲與 Token 消耗。
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Slide 5: 全方位比較對照表 -->
+    <section class="slide">
+      <div class="slide-header">
+        <span class="slide-tag">04 / 核心差異總覽</span>
+        <h2>一張表看懂兩者選型關鍵</h2>
+      </div>
+
+      <table class="compare-table">
+        <thead>
+          <tr>
+            <th>比較維度</th>
+            <th><span class="badge-py">🐍 Python Playwright</span></th>
+            <th><span class="badge-mcp">🤖 Playwright MCP</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>控制者</td>
+            <td>你預先寫好的 Python 程式碼</td>
+            <td>AI 模型（透過 MCP 協定動態呼叫工具）</td>
+          </tr>
+          <tr>
+            <td>執行邏輯</td>
+            <td>固定步驟、明確 Selector（確定性高）</td>
+            <td>依當下網頁快照即時推論（機率性、具適應力）</td>
+          </tr>
+          <tr>
+            <td>執行環境</td>
+            <td>Python 環境（<code>pip install playwright</code>）</td>
+            <td>獨立 MCP Server（多為 Node.js <code>@playwright/mcp</code>）</td>
+          </tr>
+          <tr>
+            <td>速度與成本</td>
+            <td>極快（毫秒～秒級）、<strong>零 Token 成本</strong></td>
+            <td>較慢（需等待 LLM 來回思考）、<strong>持續消耗 Token</strong></td>
+          </tr>
+          <tr>
+            <td>抗改版能力</td>
+            <td>較低（頁面結構改變需手動修程式碼）</td>
+            <td>較高（AI 能根據語意重新辨識新按鈕位置）</td>
+          </tr>
+          <tr>
+            <td>最佳應用場景</td>
+            <td>E2E 測試、定時爬蟲、高頻穩定自動化腳本</td>
+            <td>探索性測試、臨時查資料、除錯與輔助生成腳本</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- Slide 6: 實務最佳實踐 -->
+    <section class="slide">
+      <div class="slide-header">
+        <span class="slide-tag mix">05 / 實務最佳實踐</span>
+        <h2>兩者並不衝突：MCP 探路 ＋ Python 落地</h2>
+      </div>
+
+      <div class="figure-box" style="margin-bottom: 20px;">
+        <svg viewBox="0 0 960 190" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <marker id="arr-mix" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399" />
+            </marker>
+          </defs>
+
+          <!-- Phase 1 -->
+          <rect x="16" y="22" width="276" height="142" rx="14" fill="#1e293b" stroke="#fb923c" stroke-width="2"/>
+          <text x="154" y="54" fill="#fb923c" font-size="17" font-weight="bold" text-anchor="middle">階段 1：探索與驗證</text>
+          <text x="154" y="83" fill="#f8fafc" font-size="19" font-weight="bold" text-anchor="middle">使用 Playwright MCP</text>
+          <text x="154" y="114" fill="#94a3b8" font-size="16" text-anchor="middle">讓 AI 打開目標網站、分析結構</text>
+          <text x="154" y="138" fill="#94a3b8" font-size="16" text-anchor="middle">找出正確的登入與操作路徑</text>
+
+          <line x1="292" y1="93" x2="338" y2="93" stroke="#34d399" stroke-width="2.6" marker-end="url(#arr-mix)"/>
+
+          <!-- Phase 2 -->
+          <rect x="344" y="22" width="276" height="142" rx="14" fill="#1e293b" stroke="#34d399" stroke-width="2"/>
+          <text x="482" y="54" fill="#34d399" font-size="17" font-weight="bold" text-anchor="middle">階段 2：沉澱為腳本</text>
+          <text x="482" y="83" fill="#f8fafc" font-size="19" font-weight="bold" text-anchor="middle">生成 Python Playwright</text>
+          <text x="482" y="114" fill="#94a3b8" font-size="16" text-anchor="middle">將驗證成功的步驟與 Selector</text>
+          <text x="482" y="138" fill="#94a3b8" font-size="16" text-anchor="middle">轉寫為確定性的 Python 程式</text>
+
+          <line x1="620" y1="93" x2="666" y2="93" stroke="#34d399" stroke-width="2.6" marker-end="url(#arr-mix)"/>
+
+          <!-- Phase 3 -->
+          <rect x="672" y="22" width="272" height="142" rx="14" fill="#1e293b" stroke="#38bdf8" stroke-width="2"/>
+          <text x="808" y="54" fill="#38bdf8" font-size="17" font-weight="bold" text-anchor="middle">階段 3：量產與排程</text>
+          <text x="808" y="83" fill="#f8fafc" font-size="19" font-weight="bold" text-anchor="middle">長期穩定執行</text>
+          <text x="808" y="114" fill="#94a3b8" font-size="16" text-anchor="middle">交給排程器或 CI/CD 每日執行</text>
+          <text x="808" y="138" fill="#94a3b8" font-size="16" text-anchor="middle">高速、穩定且不再消耗 Token</text>
+        </svg>
+        <div class="caption">
+          <strong>圖說 3：雙劍合璧工作流。</strong>利用 Playwright MCP 省去前期人工抓 Selector 的時間，再把成熟流程固化為 Python Playwright 腳本以獲得最佳效能與成本控制。
+        </div>
+      </div>
+
+      <div class="grid-3">
+        <div class="card">
+          <h3 style="color: var(--accent-mcp);">何時選 Playwright MCP？</h3>
+          <p style="font-size: 19px; color: #cbd5e1; line-height: 1.55;">
+            任務只做一兩次、網頁結構未知、想讓 AI 幫你快速除錯或直接產出自動化腳本時。
+          </p>
+        </div>
+        <div class="card">
+          <h3 style="color: var(--accent-py);">何時選 Python Playwright？</h3>
+          <p style="font-size: 19px; color: #cbd5e1; line-height: 1.55;">
+            流程已固定、需要每天排程執行、對速度與穩定性要求高，或不想花費 Token 成本時。
+          </p>
+        </div>
+        <div class="card">
+          <h3 style="color: var(--accent-green);">一句話總結</h3>
+          <p style="font-size: 19px; color: #cbd5e1; line-height: 1.55;">
+            <strong style="color: var(--accent-py);">Python Playwright</strong> 是高速可靠的「自動化產線」；<strong style="color: var(--accent-mcp);">Playwright MCP</strong> 則是幫你設計產線與處理突發狀況的「AI 工程師」。
+          </p>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <footer class="nav-bar">
+    <div class="nav-hint">提示：可使用鍵盤 ← / → 或空白鍵切換投影片</div>
+    <div class="nav-controls">
+      <button class="nav-btn" id="prevBtn" type="button">← 上一頁</button>
+      <span class="page-indicator" id="pageIndicator">1 / 6</span>
+      <button class="nav-btn" id="nextBtn" type="button">下一頁 →</button>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      const slides = Array.from(document.querySelectorAll(".slide"));
+      const prevBtn = document.getElementById("prevBtn");
+      const nextBtn = document.getElementById("nextBtn");
+      const pageIndicator = document.getElementById("pageIndicator");
+      const progressBar = document.getElementById("progressBar");
+      let currentIndex = 0;
+
+      function renderSlide(index) {
+        currentIndex = Math.max(0, Math.min(index, slides.length - 1));
+        slides.forEach((slide, idx) => {
+          slide.classList.toggle("active", idx === currentIndex);
+        });
+        pageIndicator.textContent = `${currentIndex + 1} / ${slides.length}`;
+        prevBtn.disabled = currentIndex === 0;
+        nextBtn.disabled = currentIndex === slides.length - 1;
+        progressBar.style.width = `${((currentIndex + 1) / slides.length) * 100}%`;
+      }
+
+      prevBtn.addEventListener("click", () => renderSlide(currentIndex - 1));
+      nextBtn.addEventListener("click", () => renderSlide(currentIndex + 1));
+
+      document.addEventListener("keydown", (event) => {
+        if (event.key === "ArrowRight" || event.key === " ") {
+          event.preventDefault();
+          renderSlide(currentIndex + 1);
+        } else if (event.key === "ArrowLeft") {
+          event.preventDefault();
+          renderSlide(currentIndex - 1);
+        } else if (event.key === "Home") {
+          renderSlide(0);
+        } else if (event.key === "End") {
+          renderSlide(slides.length - 1);
+        }
+      });
+
+      renderSlide(0);
+    })();
+  </script>
+</body>
+</html>
