@@ -266,6 +266,54 @@
             .slide { display: block !important; page-break-after: always; }
             .slide:last-of-type { page-break-after: auto; }
         }
+        .diagram-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+            gap: 20px;
+            margin: 16px 0 22px;
+        }
+        .diagram-box {
+            background: var(--accent-bg);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 16px;
+        }
+        .diagram-title {
+            font-weight: 700;
+            font-size: 19px;
+            margin-bottom: 10px;
+        }
+        .diagram-box svg {
+            width: 100%;
+            height: auto;
+            display: block;
+        }
+        .metric-row {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            gap: 14px;
+            margin-top: 14px;
+        }
+        .metric-card {
+            background: var(--accent-bg);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 14px 16px;
+        }
+        .metric-label {
+            font-size: 17px;
+            color: var(--muted);
+            margin-bottom: 4px;
+        }
+        .metric-value {
+            font-size: 24px;
+            font-weight: 700;
+        }
+        .metric-diff {
+            font-size: 17px;
+            color: var(--pw-color);
+            font-weight: 600;
+        }
     </style>
 </head>
 <body>
@@ -283,10 +331,11 @@
                 <button type="button" class="tab-btn active" onclick="goToSlide(0)">1. 核心定位</button>
                 <button type="button" class="tab-btn" onclick="goToSlide(1)">2. 功能比較表</button>
                 <button type="button" class="tab-btn" onclick="goToSlide(2)">3. 情境選擇指南</button>
+                <button type="button" class="tab-btn" onclick="goToSlide(3)">4. Memory Leak 實戰</button>
             </div>
             <div class="nav-buttons">
                 <button type="button" id="prevBtn" class="nav-btn" onclick="changeSlide(-1)">← 上一頁</button>
-                <span id="pageIndicator" class="page-indicator">1 / 3</span>
+                <span id="pageIndicator" class="page-indicator">1 / 4</span>
                 <button type="button" id="nextBtn" class="nav-btn" onclick="changeSlide(1)">下一頁 →</button>
             </div>
         </nav>
@@ -398,6 +447,93 @@
             <div class="tip-box">
                 <strong>💡 實戰建議：</strong>兩者不是互斥關係，而是互補。平時跑自動化流程與測試交給 <strong>Playwright MCP</strong>；當網頁「動起來有問題、變慢、樣式壞掉或 API 報錯」時，再交給 <strong>Chrome DevTools MCP</strong> 深入診斷。
             </div>
+            </div>
+        </section>
+
+        <section class="slide">
+            <div class="card">
+                <h2>實戰抓漏：網頁開久 OOM（Memory Leak）怎麼查？</h2>
+                <p>當網頁開久了越來越卡甚至崩潰（Out of Memory），通常是<strong>游離 DOM 節點（Detached DOM）</strong>、<strong>未移除的事件監聽器</strong>或<strong>閉包/快取無限累積</strong>導致垃圾回收（GC）無法釋放。</p>
+
+                <div class="diagram-grid">
+                    <div class="diagram-box">
+                        <div class="diagram-title">圖 1：正常 GC 回收 vs Memory Leak 曲線</div>
+                        <svg viewBox="0 0 420 200" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Memory Leak 趨勢比較圖">
+                            <line x1="42" y1="20" x2="42" y2="165" stroke="currentColor" stroke-opacity="0.4" stroke-width="2"/>
+                            <line x1="42" y1="165" x2="400" y2="165" stroke="currentColor" stroke-opacity="0.4" stroke-width="2"/>
+                            <line x1="42" y1="35" x2="400" y2="35" stroke="#cf222e" stroke-dasharray="5,4" stroke-width="1.5"/>
+                            <text x="50" y="30" fill="#cf222e" font-size="12" font-weight="700">OOM 崩潰警戒線</text>
+                            <!-- 正常曲線：鋸齒狀上下回收 -->
+                            <polyline fill="none" stroke="#1f883d" stroke-width="3"
+                                points="48,145 85,115 95,142 135,112 145,140 185,110 195,141 235,112 245,140 295,114 305,142 365,118 375,141"/>
+                            <!-- Leak 曲線：階梯式攀升 -->
+                            <polyline fill="none" stroke="#cf222e" stroke-width="3"
+                                points="48,145 85,118 95,126 135,95 145,104 185,74 195,84 235,54 245,65 295,38 345,25"/>
+                            <circle cx="345" cy="25" r="5" fill="#cf222e"/>
+                            <text x="275" y="154" fill="#1f883d" font-size="12" font-weight="700">正常：GC 後回落</text>
+                            <text x="150" y="52" fill="#cf222e" font-size="12" font-weight="700">Leak：階梯式飆升</text>
+                            <text x="180" y="186" fill="currentColor" fill-opacity="0.7" font-size="12">時間 / 重複操作次數 →</text>
+                        </svg>
+                    </div>
+
+                    <div class="diagram-box">
+                        <div class="diagram-title">圖 2：Chrome DevTools MCP 抓漏三步驟</div>
+                        <svg viewBox="0 0 420 200" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Chrome DevTools MCP 抓漏三步驟流程圖">
+                            <rect x="14" y="28" width="116" height="122" rx="10" fill="none" stroke="#0969da" stroke-width="2"/>
+                            <text x="72" y="55" text-anchor="middle" fill="#0969da" font-size="13" font-weight="700">1. 基準快照</text>
+                            <text x="72" y="82" text-anchor="middle" fill="currentColor" font-size="12">new_page 開啟</text>
+                            <text x="72" y="102" text-anchor="middle" fill="currentColor" font-size="12">take_heapsnapshot</text>
+                            <text x="72" y="122" text-anchor="middle" fill="currentColor" font-size="12">記下 Baseline</text>
+
+                            <path d="M134 89 L148 89" stroke="currentColor" stroke-width="2" marker-end="url(#arrow)"/>
+
+                            <rect x="152" y="28" width="116" height="122" rx="10" fill="none" stroke="#1f883d" stroke-width="2"/>
+                            <text x="210" y="55" text-anchor="middle" fill="#1f883d" font-size="13" font-weight="700">2. 放大洩漏</text>
+                            <text x="210" y="82" text-anchor="middle" fill="currentColor" font-size="12">重複點擊 / 切換</text>
+                            <text x="210" y="102" text-anchor="middle" fill="currentColor" font-size="12">執行 10 輪以上</text>
+                            <text x="210" y="122" text-anchor="middle" fill="currentColor" font-size="12">再還原初始頁</text>
+
+                            <path d="M272 89 L286 89" stroke="currentColor" stroke-width="2" marker-end="url(#arrow)"/>
+
+                            <rect x="290" y="28" width="116" height="122" rx="10" fill="none" stroke="#bf8700" stroke-width="2"/>
+                            <text x="348" y="55" text-anchor="middle" fill="#bf8700" font-size="13" font-weight="700">3. 比對定位</text>
+                            <text x="348" y="82" text-anchor="middle" fill="currentColor" font-size="12">比對兩份快照</text>
+                            <text x="348" y="102" text-anchor="middle" fill="currentColor" font-size="12">追查 Retainers</text>
+                            <text x="348" y="122" text-anchor="middle" fill="currentColor" font-size="12">抓出未釋放物件</text>
+
+                            <defs>
+                                <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+                                    <path d="M0,0 L0,6 L6,3 z" fill="currentColor"/>
+                                </marker>
+                            </defs>
+                        </svg>
+                    </div>
+                </div>
+
+                <h3>實測案例：以 Chrome DevTools MCP 測試線上簡報頁</h3>
+                <p>測試目標：<code>https://robert07020702-ctrl.github.io/playwright-slides/</code>（使用 <code>new_page</code> + <code>evaluate_script</code> 連續翻頁 10 輪、共 100 次點擊前後對比）</p>
+
+                <div class="metric-row">
+                    <div class="metric-card">
+                        <div class="metric-label">基準 JS Heap 使用量</div>
+                        <div class="metric-value">1.193 MB</div>
+                        <div class="metric-label">總配置空間：1.752 MB</div>
+                    </div>
+                    <div class="metric-card">
+                        <div class="metric-label">10 輪翻頁後 JS Heap</div>
+                        <div class="metric-value">1.284 MB</div>
+                        <div class="metric-diff">僅 +0.091 MB（總配置維持 1.752 MB）</div>
+                    </div>
+                    <div class="metric-card">
+                        <div class="metric-label">DOM 節點數量變化</div>
+                        <div class="metric-value">252 → 252</div>
+                        <div class="metric-diff">零成長（無 Detached DOM 洩漏）</div>
+                    </div>
+                </div>
+
+                <div class="tip-box">
+                    <strong>🔍 診斷結論：</strong>受測網頁在 100 次切換後 DOM 節點完全維持 <code>252</code> 個、記憶體未階梯式擴張，屬於<strong>健康無洩漏</strong>狀態；若在實際專案中看到數字持續攀升不回落，即可用 <code>take_heapsnapshot</code> 搭配 DevTools Memory 面板比對（Delta）追出保留鏈。
+                </div>
             </div>
         </section>
 
